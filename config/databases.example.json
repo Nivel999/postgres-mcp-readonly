@@ -1,0 +1,24 @@
+{
+  "defaults": {
+    "maxPoolSize": 2,
+    "idleTimeoutMs": 30000,
+    "connectionTimeoutMs": 5000,
+    "statementTimeoutMs": 15000,
+    "maxRows": 500
+  },
+  "databases": [
+    {
+      "id": "banco-exemplo",
+      "displayName": "Banco de exemplo",
+      "description": "Configuracao ficticia para documentacao",
+      "aliases": ["exemplo"],
+      "host": "db.example.invalid",
+      "port": 5432,
+      "database": "banco_exemplo",
+      "userEnv": "POSTGRES_USER",
+      "passwordEnv": "POSTGRES_PASSWORD",
+      "sslMode": "disable",
+      "enabled": true
+    }
+  ]
+}

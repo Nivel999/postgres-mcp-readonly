@@ -1,0 +1,25 @@
+{
+  "name": "postgres-mcp-router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP router for safe, explicit access to multiple PostgreSQL databases.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/server.js",
+    "dev": "tsx src/server.ts",
+    "test": "node --test dist/tests/*.test.js",
+    "verify": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.0.0",
+    "pg": "^8.16.3",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.5",
+    "tsx": "^4.20.5",
+    "typescript": "^6.0.0"
+  }
+}
