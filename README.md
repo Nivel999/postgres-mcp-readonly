@@ -16,11 +16,13 @@ O argumento `database` aceita o id, o nome físico, o nome de exibição ou um a
 
 ## Proteções
 
-1. **Filtro da consulta:** só aceita `SELECT`, `WITH`, `VALUES` ou `TABLE`, e uma instrução por chamada. O filtro reconhece strings, comentários e blocos `$$`.
-2. **Transação `READ ONLY`:** toda operação roda em `BEGIN TRANSACTION READ ONLY`.
-3. **Limites:** `statement_timeout` por transação (padrão 15 s) e limite de linhas (padrão 500).
+1. **Filtro da consulta:** a consulta passa pelo parser do próprio PostgreSQL ([libpg-query](https://github.com/constructive-io/libpg-query-node), em WASM). Só é aceita uma única instrução `SELECT`, `WITH`, `VALUES` ou `TABLE`, sem `SELECT INTO`, sem `FOR UPDATE`/`FOR SHARE` e sem `INSERT`, `UPDATE`, `DELETE` ou `MERGE` dentro de CTEs. Em qualquer ponto da consulta, são recusadas funções que mexem na sessão ou fora dela: `set_config`, `dblink*`, `pg_advisory*`, `query_to_xml*` (executam SQL vindo de uma string), leitura de arquivos do servidor (`pg_read_file`, `pg_ls_*`, `lo_*`), `pg_sleep*`, `pg_notify`, `pg_terminate_backend` e funções de administração. A lista completa está em `src/query-guard.ts`. O filtro só enxerga o texto: uma view ou função do banco que chame essas funções por dentro passa sem ser vista.
+2. **Transação `READ ONLY`:** toda operação roda em `BEGIN TRANSACTION READ ONLY`. Ao fim, a conexão passa por `DISCARD ALL` antes de voltar ao pool, para que `set_config(..., false)`, troca de role ou advisory locks não passem para a próxima chamada. Se a limpeza falhar, a conexão é descartada.
+3. **Limites:** `statement_timeout` por transação (padrão 15 s), limite de linhas (padrão 500) e limite de bytes na resposta (padrão 256 KiB). O corte é sempre em linhas inteiras; a resposta traz `truncated` e `truncatedReason` (`maxRows` ou `maxBytes`).
+4. **Checagem do usuário:** na primeira consulta a cada banco, o servidor recusa a conexão se o usuário for superusuário, tiver `BYPASSRLS` ou for membro (direto ou herdado) de `pg_read_all_data`, `pg_write_all_data`, `pg_read_server_files`, `pg_write_server_files`, `pg_execute_server_program` ou `pg_read_all_stats` (o que inclui `pg_monitor`). Também recusa se o usuário puder executar funções do `dblink`: elas abrem outra conexão, fora da transação `READ ONLY`, e podem gravar. Se a extensão estiver instalada, revogue com `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA <schema_do_dblink> FROM PUBLIC`.
+5. **Registro das consultas:** cada chamada de `execute_readonly_sql` gera uma linha JSON no stderr (prefixo `[postgres-mcp:audit]`) com banco, SQL, tabelas citadas, número de parâmetros (não os valores), duração, linhas devolvidas, motivo de corte ou erro. Com `DATABASE_AUDIT_LOG=/caminho/audit.jsonl`, as linhas também vão para esse arquivo.
 
-As três camadas **não substituem as permissões do banco**. Uma função chamada dentro de um `SELECT` ainda pode fazer o que a conta permitir. Use uma conta dedicada, só com leitura:
+As camadas **não substituem as permissões do banco**. Uma função chamada dentro de um `SELECT` ainda pode fazer o que a conta permitir. Use uma conta dedicada, só com leitura:
 
 ```sql
 CREATE ROLE mcp_leitura LOGIN PASSWORD '...';
@@ -57,7 +59,7 @@ Os dois arquivos ficam fora do git (`.gitignore`).
 | `enabled` | `false` tira o banco do catálogo sem apagá-lo. |
 | `maxPoolSize`, `statementTimeoutMs` | Sobrescrevem os `defaults` para um banco. |
 
-Em `defaults`: `maxPoolSize` (até 10), `idleTimeoutMs`, `connectionTimeoutMs`, `statementTimeoutMs` e `maxRows` (até 10.000).
+Em `defaults`: `maxPoolSize` (até 10), `idleTimeoutMs`, `connectionTimeoutMs`, `statementTimeoutMs`, `maxRows` (até 10.000) e `maxResponseBytes` (até 5 MiB). `maxResponseBytes` mede o JSON compacto das linhas, então a mensagem final fica um pouco maior.
 
 ### Teste de conexão
 
@@ -73,6 +75,7 @@ A saída deve trazer `"transaction_read_only": "on"`.
 claude mcp add postgres-readonly --scope user \
   -e DATABASE_CATALOG_PATH=/caminho/postgres-mcp-readonly/config/databases.json \
   -e DATABASE_ENV_FILE=/caminho/postgres-mcp-readonly/.env \
+  -e DATABASE_AUDIT_LOG=/caminho/postgres-mcp-readonly/logs/audit.jsonl \
   -- node /caminho/postgres-mcp-readonly/dist/src/server.js
 ```
 
@@ -87,8 +90,11 @@ src/
   server.ts         inicia o servidor MCP (stdio)
   tools.ts          as cinco ferramentas
   pool-manager.ts   pools de conexão e transação READ ONLY
-  query-guard.ts    filtro das consultas
+  query-guard.ts    filtro das consultas (parser libpg-query)
+  role-guard.ts     checagem do usuário do banco
+  audit-log.ts      registro das consultas
+  result-limits.ts  corte por linhas e bytes
   config.ts         catálogo, aliases e leitura do .env
-tests/              testes do filtro e do catálogo
+tests/              testes do filtro, do catálogo, dos limites, da checagem do usuário e do registro
 scripts/            teste de conexão
 ```
