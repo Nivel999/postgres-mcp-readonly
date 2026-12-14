@@ -31,6 +31,7 @@ export const catalogSchema = z.object({
       connectionTimeoutMs: positiveInteger.default(5_000),
       statementTimeoutMs: positiveInteger.default(15_000),
       maxRows: positiveInteger.max(10_000).default(500),
+      maxResponseBytes: positiveInteger.max(5_242_880).default(262_144),
     })
     .default({
       maxPoolSize: 2,
@@ -38,6 +39,7 @@ export const catalogSchema = z.object({
       connectionTimeoutMs: 5_000,
       statementTimeoutMs: 15_000,
       maxRows: 500,
+      maxResponseBytes: 262_144,
     }),
   databases: z.array(databaseConfigSchema).min(1),
 });

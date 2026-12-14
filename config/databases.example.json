@@ -4,7 +4,8 @@
     "idleTimeoutMs": 30000,
     "connectionTimeoutMs": 5000,
     "statementTimeoutMs": 15000,
-    "maxRows": 500
+    "maxRows": 500,
+    "maxResponseBytes": 262144
   },
   "databases": [
     {

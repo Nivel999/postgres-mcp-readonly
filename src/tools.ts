@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 
 import { guardReadOnlyQuery } from "./query-guard.js";
 import { PoolManager } from "./pool-manager.js";
+import { limitRows } from "./result-limits.js";
 
 function jsonResult(value: unknown) {
   return {
@@ -150,7 +151,7 @@ export function registerDatabaseTools(server: McpServer, pools: PoolManager): vo
     "execute_readonly_sql",
     {
       description:
-        "Executa exatamente uma consulta de leitura em um banco explícito, dentro de transação READ ONLY, com timeout e limite de linhas.",
+        "Executa exatamente uma consulta de leitura em um banco explícito, dentro de transação READ ONLY, com timeout, limite de linhas e limite de bytes na resposta.",
       inputSchema: z.object({
         database: z.string().min(1),
         sql: z.string().min(1),
@@ -171,15 +172,23 @@ export function registerDatabaseTools(server: McpServer, pools: PoolManager): vo
         const queryResult = await pools.withReadOnlyClient(resolved.id, (client) =>
           client.query({ text: wrappedSql, values: params, rowMode: "array" }),
         );
-        const truncated = queryResult.rows.length > effectiveMaximum;
-        const rows = truncated ? queryResult.rows.slice(0, effectiveMaximum) : queryResult.rows;
+        const maxBytes = pools.registry.catalog.defaults.maxResponseBytes;
+        const limited = limitRows(queryResult.rows as unknown[][], effectiveMaximum, maxBytes);
+        const firstRowTooLarge = limited.truncatedReason === "maxBytes" && limited.rows.length === 0;
         return jsonResult({
           database: resolved.id,
           columns: queryResult.fields.map((field) => field.name),
-          rows,
-          rowCount: rows.length,
-          truncated,
+          rows: limited.rows,
+          rowCount: limited.rows.length,
+          truncated: limited.truncatedReason !== null,
+          truncatedReason: limited.truncatedReason,
           maxRows: effectiveMaximum,
+          maxBytes,
+          ...(firstRowTooLarge
+            ? {
+                note: "A primeira linha já passa do limite de bytes. Selecione menos colunas ou encurte os valores (left(), length()).",
+              }
+            : {}),
         });
       } catch (error) {
         return errorResult(error);
