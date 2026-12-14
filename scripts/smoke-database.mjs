@@ -13,7 +13,11 @@ if (!database) {
       database,
       `SELECT current_database() AS database,
               current_user AS user_name,
-              current_setting('transaction_read_only') AS transaction_read_only`,
+              current_setting('transaction_read_only') AS transaction_read_only,
+              (SELECT coalesce(rolconfig, '{}') FROM pg_catalog.pg_roles WHERE rolname = current_user)
+                AS role_settings,
+              (SELECT rolconnlimit FROM pg_catalog.pg_roles WHERE rolname = current_user)
+                AS connection_limit`,
     );
     process.stdout.write(`${JSON.stringify(result.rows[0], null, 2)}\n`);
   } finally {

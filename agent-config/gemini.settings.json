@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "postgres-readonly": {
+      "command": "node",
+      "args": ["/caminho/postgres-mcp-readonly/dist/src/server.js"],
+      "env": {
+        "DATABASE_CATALOG_PATH": "/caminho/postgres-mcp-readonly/config/databases.json",
+        "DATABASE_ENV_FILE": "/caminho/postgres-mcp-readonly/.env",
+        "DATABASE_AUDIT_LOG": "/caminho/postgres-mcp-readonly/logs/audit.jsonl"
+      },
+      "trust": false
+    }
+  }
+}
