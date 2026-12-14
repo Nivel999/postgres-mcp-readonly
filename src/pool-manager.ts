@@ -92,7 +92,17 @@ export class PoolManager {
       }
       throw error;
     } finally {
-      client.release();
+      // set_config(..., false), SET ROLE e advisory locks valem para a sessão,
+      // não para a transação: sem a limpeza, passariam para a próxima chamada
+      // que pegasse esta conexão do pool. Se a limpeza falhar, a conexão é
+      // descartada em vez de voltar ao pool.
+      let discardError: Error | undefined;
+      try {
+        await client.query("DISCARD ALL");
+      } catch (error) {
+        discardError = error instanceof Error ? error : new Error(String(error));
+      }
+      client.release(discardError ?? false);
     }
   }
 
