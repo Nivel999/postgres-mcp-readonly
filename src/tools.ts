@@ -5,10 +5,11 @@ import type { AuditLogger } from "./audit-log.js";
 import { guardReadOnlyQuery } from "./query-guard.js";
 import { PoolManager } from "./pool-manager.js";
 import { limitRows } from "./result-limits.js";
+import { truncateCells, wrapUntrustedJson } from "./untrusted-data.js";
 
 function jsonResult(value: unknown) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
+    content: [{ type: "text" as const, text: wrapUntrustedJson(value) }],
     structuredContent: { result: value },
   };
 }
@@ -192,8 +193,9 @@ export function registerDatabaseTools(
         const queryResult = await pools.withReadOnlyClient(resolved.id, (client) =>
           client.query({ text: wrappedSql, values: params, rowMode: "array" }),
         );
-        const maxBytes = pools.registry.catalog.defaults.maxResponseBytes;
-        const limited = limitRows(queryResult.rows as unknown[][], effectiveMaximum, maxBytes);
+        const { maxResponseBytes: maxBytes, maxCellChars } = pools.registry.catalog.defaults;
+        const cells = truncateCells(queryResult.rows as unknown[][], maxCellChars);
+        const limited = limitRows(cells.rows, effectiveMaximum, maxBytes);
         const firstRowTooLarge = limited.truncatedReason === "maxBytes" && limited.rows.length === 0;
         audit({
           database: resolved.id,
@@ -214,6 +216,8 @@ export function registerDatabaseTools(
           truncatedReason: limited.truncatedReason,
           maxRows: effectiveMaximum,
           maxBytes,
+          truncatedCells: cells.truncatedCells,
+          maxCellChars,
           ...(firstRowTooLarge
             ? {
                 note: "A primeira linha já passa do limite de bytes. Selecione menos colunas ou encurte os valores (left(), length()).",

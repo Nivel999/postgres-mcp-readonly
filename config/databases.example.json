@@ -5,7 +5,8 @@
     "connectionTimeoutMs": 5000,
     "statementTimeoutMs": 15000,
     "maxRows": 500,
-    "maxResponseBytes": 262144
+    "maxResponseBytes": 262144,
+    "maxCellChars": 1000
   },
   "databases": [
     {

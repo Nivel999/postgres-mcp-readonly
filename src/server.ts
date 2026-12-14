@@ -8,6 +8,7 @@ import { createAuditLogger } from "./audit-log.js";
 import { loadRegistry } from "./config.js";
 import { PoolManager } from "./pool-manager.js";
 import { registerDatabaseTools } from "./tools.js";
+import { serverInstructions } from "./untrusted-data.js";
 
 const registry = loadRegistry();
 const pools = new PoolManager(registry);
@@ -16,7 +17,10 @@ if (auditFile) mkdirSync(path.dirname(auditFile), { recursive: true });
 const audit = createAuditLogger(auditFile);
 
 function buildServer(): McpServer {
-  const server = new McpServer({ name: "postgres-router", version: "0.1.0" });
+  const server = new McpServer(
+    { name: "postgres-router", version: "0.1.0" },
+    { instructions: serverInstructions },
+  );
   registerDatabaseTools(server, pools, audit);
   return server;
 }
