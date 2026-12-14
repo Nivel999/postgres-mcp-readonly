@@ -4,12 +4,15 @@ import pg, { type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
 import type { DatabaseConfig } from "./config.js";
 import { DatabaseRegistry } from "./config.js";
+import { assertSafeRole, forbiddenPredefinedRoles, roleCheckSql, type RoleInfo } from "./role-guard.js";
 
 const { Pool } = pg;
 
 export class PoolManager {
   readonly #registry: DatabaseRegistry;
   readonly #pools = new Map<string, pg.Pool>();
+  // Só guarda aprovações: uma recusa é checada de novo na próxima chamada.
+  readonly #verifiedRoles = new Set<string>();
 
   constructor(registry: DatabaseRegistry) {
     this.#registry = registry;
@@ -81,6 +84,11 @@ export class PoolManager {
     try {
       await client.query("BEGIN TRANSACTION READ ONLY");
       await client.query(`SET LOCAL statement_timeout = ${Math.trunc(timeout)}`);
+      if (!this.#verifiedRoles.has(database.id)) {
+        const roleResult = await client.query<RoleInfo>(roleCheckSql, [[...forbiddenPredefinedRoles]]);
+        assertSafeRole(database.id, roleResult.rows[0]);
+        this.#verifiedRoles.add(database.id);
+      }
       const result = await operation(client, database);
       await client.query("COMMIT");
       return result;
@@ -117,5 +125,6 @@ export class PoolManager {
   async close(): Promise<void> {
     await Promise.all([...this.#pools.values()].map((pool) => pool.end()));
     this.#pools.clear();
+    this.#verifiedRoles.clear();
   }
 }
