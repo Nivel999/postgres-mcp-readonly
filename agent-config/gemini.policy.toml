@@ -1,0 +1,30 @@
+# Gemini CLI / Antigravity CLI: política para ~/.gemini/policies/postgres-mcp.toml
+# Políticas na pasta do projeto (.gemini/policies) não têm efeito: use a do usuário.
+
+# Sem busca e sem leitura de páginas: são canais de saída de dados.
+[[rule]]
+toolName = "web_fetch"
+decision = "deny"
+priority = 950
+denyMessage = "Bloqueado: sessões que leem o banco não acessam a web (proteção contra prompt injection)."
+
+[[rule]]
+toolName = "google_web_search"
+decision = "deny"
+priority = 950
+denyMessage = "Bloqueado: sessões que leem o banco não acessam a web (proteção contra prompt injection)."
+
+# Comandos de rede conhecidos são negados direto...
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["curl", "wget", "ssh", "scp", "git push", "Invoke-WebRequest", "Invoke-RestMethod"]
+decision = "deny"
+priority = 950
+denyMessage = "Bloqueado: comando de rede numa sessão que lê o banco."
+
+# ...e todo o resto do shell pede confirmação, porque bloqueio por prefixo é
+# fácil de contornar (python -c, bash -c, aliases).
+[[rule]]
+toolName = "run_shell_command"
+decision = "ask_user"
+priority = 900

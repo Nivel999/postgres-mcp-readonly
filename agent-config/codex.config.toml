@@ -1,0 +1,22 @@
+# Codex CLI: trecho para ~/.codex/config.toml
+# Junte ao que já existe no arquivo; não substitua o arquivo inteiro.
+
+# Pede aprovação antes de ações fora do que o sandbox permite.
+approval_policy = "on-request"
+
+# Comandos rodam num sandbox que só escreve no projeto...
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+# ...e sem rede. É a proteção mais forte contra vazamento por prompt
+# injection: mesmo que a IA seja enganada, o comando não alcança a internet.
+network_access = false
+
+[mcp_servers.postgres-readonly]
+command = "node"
+args = ["/caminho/postgres-mcp-readonly/dist/src/server.js"]
+
+[mcp_servers.postgres-readonly.env]
+DATABASE_CATALOG_PATH = "/caminho/postgres-mcp-readonly/config/databases.json"
+DATABASE_ENV_FILE = "/caminho/postgres-mcp-readonly/.env"
+DATABASE_AUDIT_LOG = "/caminho/postgres-mcp-readonly/logs/audit.jsonl"

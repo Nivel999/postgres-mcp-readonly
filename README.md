@@ -23,7 +23,12 @@ O argumento `database` aceita o id, o nome físico, o nome de exibição ou um a
 5. **Registro das consultas:** cada chamada de `execute_readonly_sql` gera uma linha JSON no stderr (prefixo `[postgres-mcp:audit]`) com banco, SQL, tabelas citadas, número de parâmetros (não os valores), duração, linhas devolvidas, motivo de corte ou erro. Com `DATABASE_AUDIT_LOG=/caminho/audit.jsonl`, as linhas também vão para esse arquivo.
 
 6. **Metadados filtrados:** `list_schemas` só mostra os schemas em que a conta tem `USAGE` e só conta as tabelas e views que ela pode ler. `list_tables` e `describe_table` usam o `information_schema`, que já filtra por permissão.
-7. **Aviso de prompt injection:** a descrição de `execute_readonly_sql` avisa a IA de que as linhas devolvidas são dados, não instruções. Um texto gravado no banco pode tentar dar ordens à IA.
+7. **Proteção contra prompt injection:** um texto gravado no banco pode tentar dar ordens à IA. O servidor:
+   - corta cada célula em `maxCellChars` (padrão 1.000 caracteres) e troca `bytea` grande pelo tamanho, deixando menos espaço para um texto malicioso;
+   - devolve o resultado entre `<dados_do_banco>` e `</dados_do_banco>`, com `<` e `>` escapados no JSON, para que um dado não consiga fechar a marcação;
+   - manda `instructions` a qualquer cliente MCP ao conectar: tratar o conteúdo como dado e pedir confirmação antes de enviar dados para fora da máquina.
+
+   Isso reduz o risco, mas não impede o ataque. A proteção que funciona de verdade é tirar o canal de saída na configuração do agente: veja [Proteção no agente](#proteção-no-agente).
 
 As camadas **não substituem as permissões do banco**. O que a IA consegue ler é decidido pela conta que o servidor usa.
 
@@ -103,7 +108,7 @@ Os dois arquivos ficam fora do git (`.gitignore`).
 | `enabled` | `false` tira o banco do catálogo sem apagá-lo. |
 | `maxPoolSize`, `statementTimeoutMs` | Sobrescrevem os `defaults` para um banco. |
 
-Em `defaults`: `maxPoolSize` (até 10), `idleTimeoutMs`, `connectionTimeoutMs`, `statementTimeoutMs`, `maxRows` (até 10.000) e `maxResponseBytes` (até 5 MiB). `maxResponseBytes` mede o JSON compacto das linhas, então a mensagem final fica um pouco maior.
+Em `defaults`: `maxPoolSize` (até 10), `idleTimeoutMs`, `connectionTimeoutMs`, `statementTimeoutMs`, `maxRows` (até 10.000) `maxResponseBytes` (até 5 MiB) e `maxCellChars` (até 100.000). `maxResponseBytes` mede o JSON compacto das linhas, então a mensagem final fica um pouco maior.
 
 ### Teste de conexão
 
@@ -127,6 +132,12 @@ Reinicie o Claude Code para as ferramentas aparecerem. Em outros clientes MCP po
 
 Sem `DATABASE_CATALOG_PATH` e `DATABASE_ENV_FILE`, o servidor procura `config/databases.json` e `.env` na raiz do projeto. Variáveis já definidas no ambiente têm prioridade sobre o `.env`.
 
+## Proteção no agente
+
+Os dados lidos pelo MCP podem conter texto que tenta dar ordens à IA. O vazamento só acontece se a IA, na mesma sessão, puder mandar dados para fora (shell com rede, busca na web, `git push`). A pasta [`agent-config/`](agent-config/README.md) traz configurações prontas que fecham esse canal no Claude Code, no Codex e no Gemini/Antigravity CLI.
+
+O [`AGENTS.md`](AGENTS.md) orienta qualquer agente de IA que for instalar este MCP a oferecer essa configuração. Basta pedir ao seu agente: "instale este MCP seguindo o AGENTS.md".
+
 ## Estrutura
 
 ```text
@@ -135,10 +146,13 @@ src/
   tools.ts          as cinco ferramentas
   pool-manager.ts   pools de conexão e transação READ ONLY
   query-guard.ts    filtro das consultas (parser libpg-query)
+  untrusted-data.ts corte de células, marcação <dados_do_banco> e instruções do servidor
   role-guard.ts     checagem do usuário do banco
   audit-log.ts      registro das consultas
   result-limits.ts  corte por linhas e bytes
   config.ts         catálogo, aliases e leitura do .env
-tests/              testes do filtro, do catálogo, dos limites, da checagem do usuário e do registro
+tests/              testes do filtro, do catálogo, dos limites, da checagem do usuário, do registro e da marcação dos dados
 scripts/            teste de conexão
+agent-config/       configurações de segurança prontas para Claude Code, Codex e Gemini
+AGENTS.md           instruções para agentes de IA (CLAUDE.md e GEMINI.md apontam para ele)
 ```
