@@ -40,12 +40,14 @@ export function registerDatabaseTools(
     "list_schemas",
     {
       description:
-        "Lista schemas de usuário de um banco específico. Informe o id, nome ou alias retornado por list_databases.",
+        "Lista os schemas de usuário que a conta pode acessar num banco específico, com o número de tabelas e views que ela pode ler. Informe o id, nome ou alias retornado por list_databases.",
       inputSchema: z.object({ database: z.string().min(1) }),
     },
     async ({ database }) => {
       try {
         const resolved = pools.registry.resolve(database);
+        // pg_class mostra todas as tabelas, com ou sem permissão: o filtro de
+        // privilégio evita revelar a estrutura do que a conta não pode ler.
         const result = await pools.query(
           resolved.id,
           `SELECT
@@ -54,9 +56,13 @@ export function registerDatabaseTools(
              count(*) FILTER (WHERE class.relkind IN ('r', 'p'))::int AS tables,
              count(*) FILTER (WHERE class.relkind IN ('v', 'm'))::int AS views
            FROM pg_catalog.pg_namespace AS namespace
-           LEFT JOIN pg_catalog.pg_class AS class ON class.relnamespace = namespace.oid
+           LEFT JOIN pg_catalog.pg_class AS class
+             ON class.relnamespace = namespace.oid
+            AND class.relkind IN ('r', 'p', 'v', 'm')
+            AND pg_catalog.has_any_column_privilege(class.oid, 'SELECT')
            WHERE namespace.nspname <> 'information_schema'
              AND namespace.nspname !~ '^pg_'
+             AND pg_catalog.has_schema_privilege(namespace.oid, 'USAGE')
            GROUP BY namespace.oid, namespace.nspname, namespace.nspowner
            ORDER BY namespace.nspname`,
         );
