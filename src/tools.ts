@@ -169,11 +169,13 @@ export function registerDatabaseTools(
     async ({ database, sql, params, maxRows }) => {
       const startedAt = performance.now();
       let auditedDatabase = database;
+      let auditedRelations: string[] | undefined;
       const elapsed = () => Math.round(performance.now() - startedAt);
       try {
         const resolved = pools.registry.resolve(database);
         auditedDatabase = resolved.id;
-        const guarded = guardReadOnlyQuery(sql);
+        const guarded = await guardReadOnlyQuery(sql);
+        auditedRelations = guarded.relations;
         const configuredMaximum = pools.registry.catalog.defaults.maxRows;
         const effectiveMaximum = Math.min(maxRows ?? configuredMaximum, configuredMaximum);
         const wrappedSql = `SELECT * FROM (${guarded.sql}\n) AS mcp_router_result LIMIT ${effectiveMaximum + 1}`;
@@ -187,6 +189,7 @@ export function registerDatabaseTools(
         audit({
           database: resolved.id,
           sql,
+          relations: guarded.relations,
           paramCount: params.length,
           durationMs: elapsed(),
           outcome: "ok",
@@ -212,6 +215,7 @@ export function registerDatabaseTools(
         audit({
           database: auditedDatabase,
           sql,
+          ...(auditedRelations ? { relations: auditedRelations } : {}),
           paramCount: params.length,
           durationMs: elapsed(),
           outcome: "error",

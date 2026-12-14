@@ -3,6 +3,8 @@ import { appendFileSync } from "node:fs";
 export interface QueryAuditEntry {
   database: string;
   sql: string;
+  /** Tabelas e views citadas na consulta, segundo o parser. */
+  relations?: string[];
   /** Só a quantidade: os valores podem conter dados sensíveis. */
   paramCount: number;
   durationMs: number;
