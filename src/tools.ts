@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
+import type { AuditLogger } from "./audit-log.js";
 import { guardReadOnlyQuery } from "./query-guard.js";
 import { PoolManager } from "./pool-manager.js";
 import { limitRows } from "./result-limits.js";
@@ -20,7 +21,11 @@ function errorResult(error: unknown) {
   };
 }
 
-export function registerDatabaseTools(server: McpServer, pools: PoolManager): void {
+export function registerDatabaseTools(
+  server: McpServer,
+  pools: PoolManager,
+  audit: AuditLogger = () => {},
+): void {
   server.registerTool(
     "list_databases",
     {
@@ -162,8 +167,12 @@ export function registerDatabaseTools(server: McpServer, pools: PoolManager): vo
       }),
     },
     async ({ database, sql, params, maxRows }) => {
+      const startedAt = performance.now();
+      let auditedDatabase = database;
+      const elapsed = () => Math.round(performance.now() - startedAt);
       try {
         const resolved = pools.registry.resolve(database);
+        auditedDatabase = resolved.id;
         const guarded = guardReadOnlyQuery(sql);
         const configuredMaximum = pools.registry.catalog.defaults.maxRows;
         const effectiveMaximum = Math.min(maxRows ?? configuredMaximum, configuredMaximum);
@@ -175,6 +184,15 @@ export function registerDatabaseTools(server: McpServer, pools: PoolManager): vo
         const maxBytes = pools.registry.catalog.defaults.maxResponseBytes;
         const limited = limitRows(queryResult.rows as unknown[][], effectiveMaximum, maxBytes);
         const firstRowTooLarge = limited.truncatedReason === "maxBytes" && limited.rows.length === 0;
+        audit({
+          database: resolved.id,
+          sql,
+          paramCount: params.length,
+          durationMs: elapsed(),
+          outcome: "ok",
+          rowCount: limited.rows.length,
+          truncatedReason: limited.truncatedReason,
+        });
         return jsonResult({
           database: resolved.id,
           columns: queryResult.fields.map((field) => field.name),
@@ -191,6 +209,14 @@ export function registerDatabaseTools(server: McpServer, pools: PoolManager): vo
             : {}),
         });
       } catch (error) {
+        audit({
+          database: auditedDatabase,
+          sql,
+          paramCount: params.length,
+          durationMs: elapsed(),
+          outcome: "error",
+          error: error instanceof Error ? error.message : String(error),
+        });
         return errorResult(error);
       }
     },

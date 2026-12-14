@@ -22,3 +22,7 @@ config/databases.json
 .DS_Store
 Thumbs.db
 *~
+
+# Registro das consultas (contém SQL)
+logs/
+*.jsonl
