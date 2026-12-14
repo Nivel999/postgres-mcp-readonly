@@ -22,14 +22,58 @@ O argumento `database` aceita o id, o nome físico, o nome de exibição ou um a
 4. **Checagem do usuário:** na primeira consulta a cada banco, o servidor recusa a conexão se o usuário for superusuário, tiver `BYPASSRLS` ou for membro (direto ou herdado) de `pg_read_all_data`, `pg_write_all_data`, `pg_read_server_files`, `pg_write_server_files`, `pg_execute_server_program` ou `pg_read_all_stats` (o que inclui `pg_monitor`). Também recusa se o usuário puder executar funções do `dblink`: elas abrem outra conexão, fora da transação `READ ONLY`, e podem gravar. Se a extensão estiver instalada, revogue com `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA <schema_do_dblink> FROM PUBLIC`.
 5. **Registro das consultas:** cada chamada de `execute_readonly_sql` gera uma linha JSON no stderr (prefixo `[postgres-mcp:audit]`) com banco, SQL, tabelas citadas, número de parâmetros (não os valores), duração, linhas devolvidas, motivo de corte ou erro. Com `DATABASE_AUDIT_LOG=/caminho/audit.jsonl`, as linhas também vão para esse arquivo.
 
-As camadas **não substituem as permissões do banco**. Uma função chamada dentro de um `SELECT` ainda pode fazer o que a conta permitir. Use uma conta dedicada, só com leitura:
+6. **Metadados filtrados:** `list_schemas` só mostra os schemas em que a conta tem `USAGE` e só conta as tabelas e views que ela pode ler. `list_tables` e `describe_table` usam o `information_schema`, que já filtra por permissão.
+7. **Aviso de prompt injection:** a descrição de `execute_readonly_sql` avisa a IA de que as linhas devolvidas são dados, não instruções. Um texto gravado no banco pode tentar dar ordens à IA.
+
+As camadas **não substituem as permissões do banco**. O que a IA consegue ler é decidido pela conta que o servidor usa.
+
+## Conta no banco
+
+### 1. Conta dedicada, só com as tabelas necessárias
 
 ```sql
-CREATE ROLE mcp_leitura LOGIN PASSWORD '...';
+CREATE ROLE mcp_leitura LOGIN PASSWORD '...' CONNECTION LIMIT 5;
 GRANT CONNECT ON DATABASE meu_banco TO mcp_leitura;
 GRANT USAGE ON SCHEMA meu_schema TO mcp_leitura;
-GRANT SELECT ON ALL TABLES IN SCHEMA meu_schema TO mcp_leitura;
+GRANT SELECT ON meu_schema.pedidos, meu_schema.produtos TO mcp_leitura;
 ```
+
+Prefira dar `SELECT` tabela a tabela. `GRANT SELECT ON ALL TABLES IN SCHEMA` libera tudo o que existe no schema hoje, inclusive tabelas que ninguém lembrou que eram sensíveis. O `CONNECTION LIMIT` precisa ser maior ou igual a `maxPoolSize`.
+
+### 2. Colunas sensíveis: libere uma view, não a tabela
+
+```sql
+CREATE VIEW meu_schema.clientes_mcp AS
+  SELECT id, cidade, criado_em FROM meu_schema.clientes;   -- sem CPF, e-mail, telefone
+GRANT SELECT ON meu_schema.clientes_mcp TO mcp_leitura;
+```
+
+Também dá para liberar por coluna: `GRANT SELECT (id, cidade) ON meu_schema.clientes TO mcp_leitura`. Para separar linhas (por cliente, por empresa), use Row-Level Security.
+
+### 3. Reforços no próprio usuário
+
+```sql
+ALTER ROLE mcp_leitura SET default_transaction_read_only = on;
+ALTER ROLE mcp_leitura SET statement_timeout = '15s';
+ALTER ROLE mcp_leitura SET idle_in_transaction_session_timeout = '30s';
+ALTER ROLE mcp_leitura SET lock_timeout = '5s';
+```
+
+O servidor já faz o equivalente em cada transação, mas essas configurações ficam no banco. Valem mesmo se o código mudar, ou se alguém usar a senha dessa conta em outro programa. Elas entram em vigor nas próximas conexões.
+
+### 4. dblink e postgres_fdw
+
+Não instale essas extensões nos bancos que o MCP lê. Se já estiverem instaladas, tire o acesso público (o servidor recusa a conexão enquanto a conta puder executar o `dblink`):
+
+```sql
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA <schema_do_dblink> FROM PUBLIC;
+```
+
+Esse comando vale para todas as funções do schema. Se houver outras funções suas nele, devolva o `EXECUTE` a quem precisa.
+
+### 5. Réplica de leitura
+
+Se o banco tiver uma réplica, aponte o MCP para ela. Uma consulta pesada não afeta a produção, e a réplica recusa escrita por conta própria.
 
 ## Instalação
 
@@ -67,7 +111,7 @@ Em `defaults`: `maxPoolSize` (até 10), `idleTimeoutMs`, `connectionTimeoutMs`, 
 node scripts/smoke-database.mjs <id-do-banco>
 ```
 
-A saída deve trazer `"transaction_read_only": "on"`.
+A saída deve trazer `"transaction_read_only": "on"`. Os campos `role_settings` e `connection_limit` mostram os reforços configurados na conta (seção *Conta no banco*, item 3).
 
 ## Uso no Claude Code
 
